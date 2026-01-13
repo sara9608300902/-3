@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pixel Volley - 像素排球</title>
+    <style>
+        :root {
+            --bg-color: #2c3e50;
+            --court-color: #e67e22;
+            --ball-color: #f1c40f;
+            --player1-color: #e74c3c;
+            --player2-color: #3498db;
+            --text-color: #ecf0f1;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: var(--bg-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: var(--text-color);
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+            border: 4px solid #fff;
+            border-radius: 8px;
+            background-color: #87CEEB;
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #87CEEB 0%, #87CEEB 70%, #e67e22 70%, #d35400 100%);
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            pointer-events: none;
+            font-size: 32px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        .controls-hint {
+            margin-top: 20px;
+            text-align: center;
+            background: rgba(0,0,0,0.3);
+            padding: 15px;
+            border-radius: 10px;
+        }
+
+        .menu-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+        }
+
+        .menu-screen {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 18px;
+            margin: 8px;
+            cursor: pointer;
+            background-color: var(--court-color);
+            border: none;
+            color: white;
+            border-radius: 5px;
+            transition: transform 0.2s, background-color 0.2s;
+            min-width: 200px;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+            background-color: #d35400;
+        }
+
+        button.secondary {
+            background-color: #7f8c8d;
+        }
+
+        button.secondary:hover {
+            background-color: #95a5a6;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        #start-prompt {
+            position: absolute;
+            bottom: 120px;
+            width: 100%;
+            text-align: center;
+            font-size: 20px;
+            color: white;
+            text-shadow: 1px 1px 2px black;
+            pointer-events: none;
+        }
+
+        h2 { margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+    <h1>PIXEL VOLLEY</h1>
+
+    <div id="game-container">
+        <div class="ui-overlay">
+            <div id="p1-score">P1: 0</div>
+            <div id="p2-score">P2: 0</div>
+        </div>
+
+        <!-- 主選單 -->
+        <div id="menu" class="menu-overlay">
+            <div id="main-menu" class="menu-screen">
+                <h2>遊戲模式</h2>
+                <button onclick="showDifficultyMenu()">單人對戰 (CPU)</button>
+                <button onclick="startGame('pvp')">雙人對戰 (本地)</button>
+            </div>
+
+            <!-- 難度選擇選單 -->
+            <div id="difficulty-menu" class="menu-screen hidden">
+                <h2>選擇 CPU 難度</h2>
+                <button onclick="startGame('pve', 'easy')">簡單</button>
+                <button onclick="startGame('pve', 'normal')">一般</button>
+                <button onclick="startGame('pve', 'hard')">困難</button>
+                <button class="secondary" onclick="showMainMenu()">返回</button>
+            </div>
+        </div>
+
+        <div id="start-prompt" class="hidden">按任意移動鍵開始發球...</div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <div class="controls-hint">
+        <p>玩家 1: <b>A / D</b> 移動, <b>W</b> 跳躍</p>
+        <p id="p2-hint">玩家 2: <b>← / →</b> 移動, <b>↑</b> 跳躍</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const menuOverlay = document.getElementById('menu');
+        const mainMenu = document.getElementById('main-menu');
+        const difficultyMenu = document.getElementById('difficulty-menu');
+        const startPrompt = document.getElementById('start-prompt');
+
+        canvas.width = 800;
+        canvas.height = 400;
+
+        const GRAVITY = 0.6;
+        const PLAYER_SPEED = 7;
+        const JUMP_FORCE = -15;
+        const COURT_Y = canvas.height * 0.7;
+
+        let gameActive = false;
+        let roundActive = false;
+        let gameMode = 'pve';
+        let aiDifficulty = 'normal';
+        let scores = { p1: 0, p2: 0 };
+
+        const keys = {};
+
+        // 難度設定
+        const difficulties = {
+            easy: { speed: 4, reaction: 0.15 },
+            normal: { speed: 6, reaction: 0.25 },
+            hard: { speed: 8, reaction: 0.4 }
+        };
+
+        const ball = {
+            x: canvas.width / 4,
+            y: 100,
+            radius: 12,
+            dx: 0,
+            dy: 0,
+            color: '#f1c40f',
+            reset(side) {
+                this.x = side === 1 ? canvas.width / 4 : (canvas.width / 4) * 3;
+                this.y = 100;
+                this.dx = 0;
+                this.dy = 0;
+                roundActive = false;
+                startPrompt.classList.remove('hidden');
+            }
+        };
+
+        class Player {
+            constructor(x, color, controls) {
+                this.startX = x;
+                this.x = x;
+                this.y = COURT_Y;
+                this.width = 40;
+                this.height = 60;
+                this.color = color;
+                this.dx = 0;
+                this.dy = 0;
+                this.controls = controls;
+                this.isJumping = false;
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x - this.width / 2, this.y - this.height, this.width, this.height);
+                ctx.fillStyle = 'white';
+                let eyeOffset = this.x < canvas.width/2 ? 5 : -15;
+                ctx.fillRect(this.x + eyeOffset, this.y - this.height + 10, 10, 10);
+            }
+
+            update() {
+                if (keys[this.controls.left]) {
+                    this.dx = -PLAYER_SPEED;
+                    checkRoundStart();
+                }
+                else if (keys[this.controls.right]) {
+                    this.dx = PLAYER_SPEED;
+                    checkRoundStart();
+                }
+                else this.dx = 0;
+
+                if (keys[this.controls.up] && !this.isJumping) {
+                    this.dy = JUMP_FORCE;
+                    this.isJumping = true;
+                    checkRoundStart();
+                }
+
+                this.dy += GRAVITY;
+                this.x += this.dx;
+                this.y += this.dy;
+
+                if (this.y >= COURT_Y) {
+                    this.y = COURT_Y;
+                    this.dy = 0;
+                    this.isJumping = false;
+                }
+
+                const mid = canvas.width / 2;
+                if (this.startX < mid) {
+                    if (this.x < this.width/2) this.x = this.width/2;
+                    if (this.x > mid - this.width/2 - 5) this.x = mid - this.width/2 - 5;
+                } else {
+                    if (this.x > canvas.width - this.width/2) this.x = canvas.width - this.width/2;
+                    if (this.x < mid + this.width/2 + 5) this.x = mid + this.width/2 + 5;
+                }
+            }
+
+            reset() {
+                this.x = this.startX;
+                this.y = COURT_Y;
+                this.dx = 0;
+                this.dy = 0;
+            }
+        }
+
+        const p1 = new Player(150, '#e74c3c', { left: 'KeyA', right: 'KeyD', up: 'KeyW' });
+        const p2 = new Player(650, '#3498db', { left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp' });
+
+        function showDifficultyMenu() {
+            mainMenu.classList.add('hidden');
+            difficultyMenu.classList.remove('hidden');
+        }
+
+        function showMainMenu() {
+            difficultyMenu.classList.add('hidden');
+            mainMenu.classList.remove('hidden');
+        }
+
+        function checkRoundStart() {
+            if (gameActive && !roundActive) {
+                roundActive = true;
+                startPrompt.classList.add('hidden');
+            }
+        }
+
+        function startGame(mode, diff = 'normal') {
+            gameMode = mode;
+            aiDifficulty = diff;
+            scores = { p1: 0, p2: 0 };
+            updateScoreUI();
+            menuOverlay.classList.add('hidden');
+            gameActive = true;
+            resetRound(1);
+            
+            if(mode === 'pve') {
+                const diffNames = { easy: '簡單', normal: '一般', hard: '困難' };
+                document.getElementById('p2-hint').innerText = `玩家 2: CPU (${diffNames[diff]})`;
+            } else {
+                document.getElementById('p2-hint').innerText = "玩家 2: 方向鍵移動與跳躍";
+            }
+        }
+
+        function resetRound(server) {
+            ball.reset(server);
+            p1.reset();
+            p2.reset();
+        }
+
+        function updateScoreUI() {
+            document.getElementById('p1-score').innerText = `P1: ${scores.p1}`;
+            document.getElementById('p2-score').innerText = `P2: ${scores.p2}`;
+        }
+
+        function checkCollision(player, ball) {
+            const px = player.x - player.width / 2;
+            const py = player.y - player.height;
+            
+            let closestX = Math.max(px, Math.min(ball.x, px + player.width));
+            let closestY = Math.max(py, Math.min(ball.y, py + player.height));
+
+            let distanceX = ball.x - closestX;
+            let distanceY = ball.y - closestY;
+            let distanceSquared = (distanceX * distanceX) + (distanceY * distanceY);
+
+            if (distanceSquared < (ball.radius * ball.radius)) {
+                ball.dy = -12;
+                ball.dx = (ball.x - player.x) * 0.4;
+                ball.y = py - ball.radius;
+                checkRoundStart(); // AI 擊球也能觸發回合開始（雖然通常由玩家先動）
+            }
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            p1.update();
+
+            if (gameMode === 'pve') {
+                const settings = difficulties[aiDifficulty];
+                
+                // AI 邏輯
+                if (ball.x > canvas.width / 2) {
+                    // 追球
+                    if (p2.x < ball.x - 5) p2.x += settings.speed;
+                    if (p2.x > ball.x + 5) p2.x -= settings.speed;
+
+                    // 判斷跳躍 (難度越高，判斷越精準)
+                    const jumpThreshold = aiDifficulty === 'hard' ? 220 : 180;
+                    if (roundActive && ball.y > jumpThreshold && ball.dy > 0 && Math.abs(ball.x - p2.x) < 30 && !p2.isJumping) {
+                        // 隨機一點點延遲模擬反應
+                        if (Math.random() < settings.reaction) {
+                            p2.dy = JUMP_FORCE;
+                            p2.isJumping = true;
+                        }
+                    }
+                } else {
+                    // 回到防守位置
+                    const homeX = 650;
+                    if (p2.x < homeX - 5) p2.x += settings.speed / 2;
+                    if (p2.x > homeX + 5) p2.x -= settings.speed / 2;
+                }
+
+                p2.dy += GRAVITY;
+                p2.y += p2.dy;
+                if (p2.y >= COURT_Y) { p2.y = COURT_Y; p2.dy = 0; p2.isJumping = false; }
+            } else {
+                p2.update();
+            }
+
+            if (!roundActive) return;
+
+            ball.dy += 0.4;
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+
+            if (ball.x - ball.radius < 0 || ball.x + ball.radius > canvas.width) {
+                ball.dx *= -1;
+            }
+
+            const netX = canvas.width / 2;
+            const netHeight = 80;
+            if (ball.y > COURT_Y - netHeight && ball.x > netX - 10 && ball.x < netX + 10) {
+                ball.dx *= -1;
+            }
+
+            checkCollision(p1, ball);
+            checkCollision(p2, ball);
+
+            if (ball.y + ball.radius >= COURT_Y) {
+                if (ball.x < canvas.width / 2) {
+                    scores.p2++;
+                    updateScoreUI();
+                    resetRound(1);
+                } else {
+                    scores.p1++;
+                    updateScoreUI();
+                    resetRound(2);
+                }
+                
+                if (scores.p1 >= 15 || scores.p2 >= 15) {
+                    gameActive = false;
+                    roundActive = false;
+                    setTimeout(() => {
+                        alert(scores.p1 >= 15 ? "玩家 1 獲勝！" : "玩家 2 (CPU) 獲勝！");
+                        showMainMenu();
+                        menuOverlay.classList.remove('hidden');
+                        startPrompt.classList.add('hidden');
+                    }, 100);
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#fff";
+            ctx.fillRect(canvas.width / 2 - 2, COURT_Y - 80, 4, 80);
+            p1.draw();
+            p2.draw();
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = ball.color;
+            ctx.fill();
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.closePath();
+            ctx.strokeStyle = "white";
+            ctx.beginPath();
+            ctx.moveTo(0, COURT_Y);
+            ctx.lineTo(canvas.width, COURT_Y);
+            ctx.stroke();
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        loop();
+    </script>
+</body>
+</html>
